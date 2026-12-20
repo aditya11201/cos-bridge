@@ -1,15 +1,15 @@
 {
   "name": "cos-bridge",
-  "version": "0.1.0",
-  "description": "CLI for local agents to control Chat On Steroids workers",
+  "version": "0.2.0",
+  "description": "Cross-platform CLI for local agents to control Chat On Steroids (Windows, macOS, Linux, WSL2)",
   "type": "module",
   "license": "MIT",
   "engines": { "node": ">=22" },
   "bin": { "cos-bridge": "bin/cos-bridge.mjs" },
-  "files": ["bin", "skills", "LICENSE", "README.md"],
+  "files": ["bin", "src", "skills", "LICENSE", "README.md"],
   "scripts": {
     "test": "vitest run",
-    "check": "node --check bin/cos-bridge.mjs"
+    "check": "node --check bin/cos-bridge.mjs && node --check src/discovery.mjs && node --check src/transport.mjs && node --check src/validators.mjs && node --check src/commands.mjs"
   },
   "repository": {
     "type": "git",
