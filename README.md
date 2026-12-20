@@ -45,9 +45,9 @@ Default lookup order:
 ## Commands
 
 Run `cos-bridge --help` or read the [cos-bridge skill](skills/cos-bridge/SKILL.md) for exact request fields:
-- Diagnostics: `health`, `status`, `models`, `doctor`
+- Diagnostics: `health`, `status`, `models`, `doctor`, `log`
 - Chats & events: `sessions`, `session`, `updates`, `send` (with optional `model` + `reasoningEffort`), `inputs`, `cancel`, `stop`
-- Broker workers: `delegate`, `message`, `agents`, `reports`, `ack`
+- Broker workers: `delegate`, `message`, `agents`, `reports`, `ack`, `swarm`
 
 ## Responsible use
 

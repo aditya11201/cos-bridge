@@ -21,12 +21,27 @@ export const COMMANDS = [
   'sessions',
   'session',
   'agents',
+  'swarm',
+  'log',
   'updates',
   'doctor',
   'help'
 ];
 
+// Mirrors CoS v2.1.61 src/main/control-reads.ts.
+export const EVENT_KINDS = ['session_start', 'user_message', 'assistant_message', 'native_image', 'progress', 'page_tool',
+  'turn_start', 'turn_end', 'chat_error', 'tool_call', 'note', 'agent_message', 'handoff'];
+export const DEFAULT_EVENT_KINDS = ['user_message', 'assistant_message', 'progress', 'agent_message', 'turn_start', 'turn_end', 'chat_error'];
+export const INPUT_STATES = ['queued', 'browser', 'tool', 'sent', 'cancelled', 'failed'];
+export const LOG_LEVELS = ['info', 'warn', 'error'];
+
 export const fail = code => { throw new Error(code); };
+
+export function list(value, allowed, fallback) {
+  if (value === undefined) return fallback;
+  if (!Array.isArray(value) || value.length < 1 || value.some(item => !allowed.includes(item))) fail('invalid_kinds');
+  return [...new Set(value)].join(',');
+}
 
 export function object(value, keys) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) {

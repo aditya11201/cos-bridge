@@ -4,7 +4,12 @@ import {
   address,
   cancelRequest,
   CURSOR_RE,
+  DEFAULT_EVENT_KINDS,
+  EVENT_KINDS,
   fail,
+  INPUT_STATES,
+  list,
+  LOG_LEVELS,
   integer,
   object,
   sendBody,
@@ -24,15 +29,17 @@ export const HELP_TEXT = [
   '  models     Account-observed ChatGPT models and reasoning efforts',
   '  doctor     Diagnose data dir, WSL mode, config flags, and reachability (no secrets)',
   '  sessions   List recorded chats ({ limit?, cursor? })',
-  '  session    Read live session state ({ sessionId })',
-  '  updates    Stream or page session events ({ sessionId, from?, durationMs?, limit? })',
+  '  session    Read session state ({ sessionId, live?: true })',
+  '  updates    Stream or page session events ({ sessionId, from? | before? | after?, kinds?, durationMs?, limit? })',
   '  send       Send message or open new chat ({ id, text, sessionId?, projectId?, interrupt?, model?, reasoningEffort? })',
   '  cancel     Cancel unsent or dismiss unconfirmed message ({ id, dismissUnconfirmed? })',
   '  stop       Stop active turn ({ sessionId, turnId })',
-  '  inputs     Inspect outbox delivery receipts ({ id? })',
+  '  inputs     Inspect outbox delivery receipts ({ id?, state?, limit? })',
   '  delegate   Spawn broker workers ({ ownerId, workers, context?, projectId?, runId? })',
   '  message    Message sleeping/active workers ({ ownerId, messages, runId? })',
   '  agents     Inspect worker states ({ ownerId, runId? })',
+  '  swarm      Inspect every worker family across owners ({})',
+  '  log        Read the app activity log ({ limit?, since?, level?: [info|warn|error] })',
   '  reports    Read unread worker reports ({ ownerId, runId? })',
   '  ack        Acknowledge consumed report ids ({ ownerId, messageIds, runId? })',
   '',
@@ -162,10 +169,28 @@ export async function executeCommand({
       requiredActionRoute = 'POST /v1/sessions/{id}/stop';
       break;
     }
-    case 'inputs':
-      object(input, ['id']);
+    case 'inputs': {
+      object(input, ['id', 'state', 'limit']);
       if (input.id !== undefined) address(input.id, UUID_RE);
-      route = '/v1/inputs?limit=500';
+      const query = new URLSearchParams({ limit: String(integer(input.limit, 500, 1, 500)) });
+      const state = list(input.state, INPUT_STATES);
+      if (state) query.set('state', state);
+      route = '/v1/inputs?' + query;
+      break;
+    }
+    case 'log': {
+      object(input, ['limit', 'since', 'level']);
+      const query = new URLSearchParams();
+      if (input.limit !== undefined) query.set('limit', String(integer(input.limit, 0, 1, 500)));
+      if (input.since !== undefined) query.set('since', String(integer(input.since, 0, 0, Number.MAX_SAFE_INTEGER)));
+      const level = list(input.level, LOG_LEVELS);
+      if (level) query.set('level', level);
+      route = '/v1/log' + (query.size ? '?' + query : '');
+      break;
+    }
+    case 'swarm':
+      object(input, []);
+      route = '/v1/agents';
       break;
     case 'models':
       object(input, []);
@@ -180,8 +205,9 @@ export async function executeCommand({
       break;
     }
     case 'session':
-      object(input, ['sessionId']);
-      route = '/v1/sessions/' + address(input.sessionId, SESSION_RE) + '?live=1';
+      object(input, ['sessionId', 'live']);
+      if (input.live !== undefined && typeof input.live !== 'boolean') fail('invalid_request');
+      route = '/v1/sessions/' + address(input.sessionId, SESSION_RE) + (input.live === false ? '' : '?live=1');
       break;
     case 'delegate':
     case 'message':
@@ -195,12 +221,16 @@ export async function executeCommand({
       break;
     }
     case 'updates': {
-      object(input, ['sessionId', 'from', 'durationMs', 'limit']);
+      object(input, ['sessionId', 'from', 'before', 'after', 'kinds', 'durationMs', 'limit']);
       integer(input.durationMs, 30_000, 1, 45_000);
       integer(input.limit, 100, 1, 100);
+      // CoS rejects mixing cursors: `from` follows live revisions, `before`/`after` page history positions.
+      if ([input.from, input.before, input.after].filter(v => v !== undefined).length > 1) fail('invalid_cursor');
+      integer(input.before, 1, 1, 10_000_000);
+      integer(input.after, 0, 0, 10_000_000);
       const query = new URLSearchParams({
         from: String(integer(input.from, 0, 0, 10_000_000)),
-        kinds: 'user_message,assistant_message,progress,agent_message,turn_start,turn_end,chat_error'
+        kinds: list(input.kinds, EVENT_KINDS, DEFAULT_EVENT_KINDS.join(','))
       });
       route = '/v1/sessions/' + address(input.sessionId, SESSION_RE) + '/events/stream?' + query;
       break;
@@ -228,16 +258,18 @@ export async function executeCommand({
     if (command === 'updates') {
       const health = await client.request('/v1/health');
       if (health.protocol !== 1 || !Array.isArray(health.routes)) fail('unsupported_endpoint');
-      const canStream = client.transport !== 'wsl-interop' && health.routes.includes('/v1/sessions/{id}/events/stream');
+      const history = input.before !== undefined || input.after !== undefined;
+      const canStream = !history && client.transport !== 'wsl-interop' && health.routes.includes('/v1/sessions/{id}/events/stream');
       if (canStream) {
         await client.stream(route, input.from ?? 0, input.durationMs ?? 30_000, input.limit ?? 100, emit);
       } else {
         const streamQuery = new URLSearchParams(route.split('?')[1]);
-        const pageQuery = new URLSearchParams({
-          from: streamQuery.get('from'),
-          limit: String(input.limit ?? 100),
-          kinds: streamQuery.get('kinds')
-        });
+        const cursor = input.before !== undefined ? ['before', input.before] : input.after !== undefined ? ['after', input.after] : ['from', streamQuery.get('from')];
+        const pageQuery = new URLSearchParams([
+          [cursor[0], String(cursor[1])],
+          ['limit', String(input.limit ?? 100)],
+          ['kinds', streamQuery.get('kinds')]
+        ]);
         const page = await client.request(route.split('/events/stream')[0] + '/events?' + pageQuery);
         let nextFrom = input.from ?? 0;
         for (const event of page.events) {
